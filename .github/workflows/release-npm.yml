@@ -2,11 +2,15 @@ name: Release npm package
 
 # Inputs: none.
 # Call it from a workflow that runs on `v*` tags and grants `contents: write` and `id-token: write`.
-# The build job checks, builds and packs with a read-only token and writes the tarball's SBOM and
-# SHA256SUMS. The publish job installs nothing: it publishes that tarball with provenance (`next`
-# for a prerelease, `latest` otherwise), then creates the GitHub release with the CHANGELOG section,
-# the tarball, its SBOM and SHA256SUMS. Everything that can fail runs before `npm publish`, which
-# cannot be undone.
+# The build job checks, builds, runs `check:pack` when the package has it, and packs with a
+# read-only token, writing the tarball's SBOM and SHA256SUMS. The publish job installs nothing: it
+# publishes that tarball with provenance (`next` for a prerelease, `latest` otherwise), then creates
+# the GitHub release with the CHANGELOG section, the tarball, its SBOM and SHA256SUMS. Everything
+# that can fail runs before `npm publish`, which cannot be undone.
+#
+# Running a tag again is safe. A version already on npm is never published again: the release that
+# is missing is made from the tarball npm serves for it, and a tag already released ends green with
+# nothing to do.
 
 on:
   workflow_call:
@@ -72,6 +76,7 @@ jobs:
       - run: pnpm install --frozen-lockfile --ignore-scripts
       - run: pnpm run check
       - run: pnpm run --if-present build
+      - run: pnpm run --if-present check:pack
 
       - name: Pack and write the SBOM and the checksum
         id: pack
@@ -120,7 +125,40 @@ jobs:
             exit 1
           fi
 
+      - name: Look for what an earlier run of this tag left
+        id: earlier
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          published=false
+          released=false
+          if [ "$(npm view "$NAME@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
+            published=true
+            echo "::notice::$NAME@$VERSION is already on npm; it is not published again."
+          fi
+          if gh release view "v$VERSION" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            released=true
+            echo "::notice::v$VERSION already has its GitHub release."
+          fi
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          echo "released=$released" >> "$GITHUB_OUTPUT"
+
+      - name: Take the tarball npm serves for this version
+        if: steps.earlier.outputs.published == 'true' && steps.earlier.outputs.released == 'false'
+        env:
+          NAME: ${{ needs.build.outputs.name }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # npm names the file as pnpm does, so it takes the built tarball's place.
+          cd "$RUNNER_TEMP/release/files"
+          npm pack "$NAME@$VERSION"
+          sha256sum -- *.tgz > SHA256SUMS
+          cat SHA256SUMS
+
       - name: Publish to npm
+        if: steps.earlier.outputs.published == 'false'
         env:
           TARBALL: ${{ needs.build.outputs.tarball }}
           VERSION: ${{ needs.build.outputs.version }}
@@ -130,6 +168,7 @@ jobs:
           npm publish "$RUNNER_TEMP/release/files/$TARBALL" --provenance --access public --ignore-scripts --tag "$tag"
 
       - name: Create the GitHub release
+        if: steps.earlier.outputs.released == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
           NAME: ${{ needs.build.outputs.name }}
