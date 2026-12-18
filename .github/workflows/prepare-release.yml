@@ -6,13 +6,16 @@ name: Prepare release
 #                (pyproject.toml) or none.
 #   dry-run      optional, false by default: only print the CHANGELOG section.
 #   ci-workflow  optional, "ci.yml" by default: the caller's CI, which must accept `workflow_dispatch`.
+#   app-client-id  optional: Client ID of the organization's GitHub App (secret `app-private-key`).
 #
 # Call it from a workflow run by hand that grants `contents: write`, `pull-requests: write` and
 # `actions: write`. It writes the CHANGELOG section with git-cliff, sets the version, and opens the
-# `chore(release): vX.Y.Z` pull request from the branch it ran on, with the repository's own token.
-# A pull request opened with that token starts no workflow, so the CI is then run by hand on the
-# pull request's branch: its checks report on the pull request's head. After merging, tag the
-# merge commit vX.Y.Z.
+# `chore(release): vX.Y.Z` pull request from the branch it ran on. With the organization's GitHub
+# App, the App opens it: its pull request starts the caller's workflows like any other, so the CI
+# and the title check report on it by themselves. Without the App, the repository's own token opens
+# it; a pull request opened with that token starts no workflow, so the CI is then run by hand on the
+# pull request's branch, and the title check does not run at all. After merging, tag the merge
+# commit vX.Y.Z.
 #
 # A repository with a `cliff.toml` of its own uses it instead of the one below.
 
@@ -35,6 +38,14 @@ on:
         description: The CI workflow file to run on the pull request's branch.
         type: string
         default: ci.yml
+      app-client-id:
+        description: Client ID of the organization's GitHub App, which opens the pull request; empty falls back to the repository's own token.
+        type: string
+        default: ""
+    secrets:
+      app-private-key:
+        description: Private key of that GitHub App.
+        required: false
 
 permissions:
   contents: read
@@ -53,6 +64,17 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Token of the organization's GitHub App
+        id: app
+        if: inputs.app-client-id != '' && !inputs.dry-run
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -211,7 +233,8 @@ jobs:
       - name: Open the release pull request
         if: ${{ !inputs.dry-run }}
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          FROM_APP: ${{ steps.app.outputs.token != '' }}
           VERSION: ${{ inputs.version }}
           BASE: ${{ github.ref_name }}
           CI_WORKFLOW: ${{ inputs.ci-workflow }}
@@ -230,5 +253,12 @@ jobs:
             GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $auth" git push -q origin "$branch"
           gh pr create --base "$BASE" --head "$branch" --title "chore(release): v$VERSION" \
             --body "Sets the version to $VERSION and adds its CHANGELOG section. Tag the merge commit v$VERSION."
-          gh workflow run "$CI_WORKFLOW" --ref "$branch"
-          echo "::notice::$CI_WORKFLOW runs on $branch; its checks report on the pull request."
+          if [ "$FROM_APP" = "true" ]; then
+            echo "::notice::The organization's GitHub App opened the pull request; its workflows start by themselves."
+          else
+            # The repository's own token starts no workflow: the CI runs by hand, and the title
+            # check, which reads the pull request event, has nothing to run on.
+            gh workflow run "$CI_WORKFLOW" --ref "$branch"
+            echo "::notice::$CI_WORKFLOW runs on $branch; its checks report on the pull request."
+            echo "::warning::Opened with the repository's own token: the title check does not run on this pull request. Pass app-client-id and app-private-key so it does."
+          fi
