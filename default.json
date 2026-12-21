@@ -1,0 +1,63 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Open Gaming Tools shared Renovate preset. Use it with: { \"extends\": [\"github>open-gaming-tools/.github\"] }",
+  "extends": ["config:recommended", "helpers:pinGitHubActionDigests", ":dependencyDashboard"],
+  "timezone": "America/Sao_Paulo",
+  "schedule": ["before 6am on monday"],
+  "updateNotScheduled": false,
+  "labels": ["type::dependencies"],
+  "semanticCommits": "enabled",
+  "rangeStrategy": "auto",
+  "separateMajorMinor": true,
+  "separateMultipleMajor": false,
+  "prConcurrentLimit": 5,
+  "prHourlyLimit": 2,
+  "internalChecksFilter": "strict",
+  "lockFileMaintenance": {
+    "enabled": true,
+    "schedule": ["before 6am on the first day of the month"],
+    "commitMessageAction": "Refresh",
+    "commitMessageTopic": "lockfile"
+  },
+  "packageRules": [
+    {
+      "description": "Group every minor, patch, pin and digest update into one pull request.",
+      "matchUpdateTypes": ["minor", "patch", "pin", "digest"],
+      "groupName": "minor and patch updates",
+      "groupSlug": "minor-patch"
+    },
+    {
+      "description": "Majors always get their own pull request, one per package.",
+      "matchUpdateTypes": ["major"],
+      "groupName": null,
+      "addLabels": ["status::needs-decision"]
+    },
+    {
+      "description": "Supply-chain guard: wait a day before proposing a new npm or PyPI release.",
+      "matchDatasources": ["npm", "pypi"],
+      "minimumReleaseAge": "1 day"
+    },
+    {
+      "description": "Pin GitHub Actions, including reusable workflows, to full commit digests.",
+      "matchManagers": ["github-actions"],
+      "pinDigests": true
+    },
+    {
+      "description": "Keep the declared Node.js engine range under manual control.",
+      "matchDepTypes": ["engines"],
+      "enabled": false
+    },
+    {
+      "description": "Callers use this organization's reusable workflows by branch (@main); they are not pinned to digests.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["open-gaming-tools/.github"],
+      "pinDigests": false
+    },
+    {
+      "description": "Skip major updates for overrides: they hold a line on purpose.",
+      "matchDepTypes": ["overrides", "pnpm.overrides", "pnpm-workspace.overrides"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
+    }
+  ]
+}
