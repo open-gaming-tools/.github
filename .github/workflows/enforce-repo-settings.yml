@@ -3,9 +3,12 @@ name: Enforce repository settings
 # Inputs:
 #   required-checks  optional: the status checks required on the default branch and on `release/*`,
 #                    separated by commas, exactly as the pull request lists them; empty requires none.
-#   app-client-id    optional: Client ID of the organization's GitHub App (secret `app-private-key`).
+#   app-client-id    optional: Client ID of the organization's GitHub App (secret `ORG_BOT_PRIVATE_KEY`
+#                    or `app-private-key`).
 #   dry-run          optional, false by default: read the current settings and print what would
 #                    change; change nothing.
+#   environment      optional, empty by default: the environment of the calling repository the job
+#                    runs in, when the key is kept there.
 #
 # Each step only warns when it cannot read or apply its settings, so one missing permission does
 # not stop the others; the job fails when no step applied anything. Without the organization's
@@ -27,9 +30,16 @@ on:
         description: Read the current settings and print what would change; change nothing.
         type: boolean
         default: false
+      environment:
+        description: Environment of the calling repository the enforce job runs in, for a key kept there; empty runs it in none.
+        type: string
+        default: ""
     secrets:
       app-private-key:
         description: Private key of that GitHub App.
+        required: false
+      ORG_BOT_PRIVATE_KEY:
+        description: The same key, under the name it has in `environment`; it wins over `app-private-key`.
         required: false
 
 permissions: {}
@@ -37,6 +47,7 @@ permissions: {}
 jobs:
   enforce:
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     env:
       REQUIRED_CHECKS: ${{ inputs.required-checks }}
       DRY_RUN: ${{ inputs.dry-run }}
@@ -51,7 +62,7 @@ jobs:
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ inputs.app-client-id }}
-          private-key: ${{ secrets.app-private-key }}
+          private-key: ${{ secrets.ORG_BOT_PRIVATE_KEY || secrets.app-private-key }}
           repositories: ${{ steps.repo.outputs.name }}
           permission-administration: write
 
