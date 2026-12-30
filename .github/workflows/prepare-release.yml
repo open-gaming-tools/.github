@@ -6,7 +6,10 @@ name: Prepare release
 #                (pyproject.toml) or none.
 #   dry-run      optional, false by default: only print the CHANGELOG section.
 #   ci-workflow  optional, "ci.yml" by default: the caller's CI, which must accept `workflow_dispatch`.
-#   app-client-id  optional: Client ID of the organization's GitHub App (secret `app-private-key`).
+#   app-client-id  optional: Client ID of the organization's GitHub App (secret `ORG_BOT_PRIVATE_KEY`
+#                or `app-private-key`).
+#   environment  optional, empty by default: the environment of the calling repository the job runs
+#                in, when the key is kept there.
 #
 # Call it from a workflow run by hand that grants `contents: write`, `pull-requests: write` and
 # `actions: write`. It writes the CHANGELOG section with git-cliff, sets the version, and opens the
@@ -42,9 +45,16 @@ on:
         description: Client ID of the organization's GitHub App, which opens the pull request; empty falls back to the repository's own token.
         type: string
         default: ""
+      environment:
+        description: Environment of the calling repository the prepare job runs in, for a key kept there; empty runs it in none.
+        type: string
+        default: ""
     secrets:
       app-private-key:
         description: Private key of that GitHub App.
+        required: false
+      ORG_BOT_PRIVATE_KEY:
+        description: The same key, under the name it has in `environment`; it wins over `app-private-key`.
         required: false
 
 permissions:
@@ -53,6 +63,7 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}
     permissions:
       contents: write
       pull-requests: write
@@ -70,7 +81,7 @@ jobs:
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           client-id: ${{ inputs.app-client-id }}
-          private-key: ${{ secrets.app-private-key }}
+          private-key: ${{ secrets.ORG_BOT_PRIVATE_KEY || secrets.app-private-key }}
           repositories: ${{ github.event.repository.name }}
           permission-contents: write
           permission-pull-requests: write
@@ -260,5 +271,5 @@ jobs:
             # check, which reads the pull request event, has nothing to run on.
             gh workflow run "$CI_WORKFLOW" --ref "$branch"
             echo "::notice::$CI_WORKFLOW runs on $branch; its checks report on the pull request."
-            echo "::warning::Opened with the repository's own token: the title check does not run on this pull request. Pass app-client-id and app-private-key so it does."
+            echo "::warning::Opened with the repository's own token: the title check does not run on this pull request. Pass app-client-id and the key of the GitHub App so it does."
           fi
